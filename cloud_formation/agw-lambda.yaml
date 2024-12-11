@@ -1,0 +1,152 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Create a Lambda function to retrieve image dimension'
+
+Resources:
+  ImageSizeLambdaExecutionRole:
+    Type: 'AWS::IAM::Role'
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: 'Allow'
+            Principal:
+              Service: 'lambda.amazonaws.com'
+            Action: 'sts:AssumeRole'
+      ManagedPolicyArns:
+        - 'arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: 'AllowInvokeSMEndpoint'
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: 'Allow'
+                Action:
+                  - 'sagemaker:InvokeEndpoint'
+                Resource: '*'
+
+  PillowLayer:
+    Type: AWS::Lambda::LayerVersion
+    Properties:
+      Content:
+        S3Bucket: mlops-ing3-lambda-store
+        S3Key: layers/pillow-layer.zip
+      CompatibleRuntimes:
+        - python3.9
+
+  ImageSizeLambdaFunction:
+    Type: 'AWS::Lambda::Function'
+    Properties:
+      FunctionName: 'ImageSizeLambdaFunction'
+      Runtime: 'python3.9'
+      Handler: 'index.lambda_handler'
+      Role: !GetAtt ImageSizeLambdaExecutionRole.Arn
+      Timeout: 3
+      MemorySize: 128
+      Layers:
+        - !Ref PillowLayer
+      Code:
+        ZipFile: |
+          import base64
+          import io
+          import json
+
+          from PIL import Image
+
+
+          def lambda_handler(event, context):
+              try:
+                  body = event.get("body", None)
+                  if body is None:
+                      return {"statusCode": 400, "body": json.dumps("No body provided")}
+
+                  data = json.loads(body)
+                  if "image" not in data:
+                      return {"statusCode": 400, "body": json.dumps("No image provided")}
+
+                  image_data = base64.b64decode(data["image"])
+                  image = Image.open(io.BytesIO(image_data))
+
+                  return {
+                      "statusCode": 200,
+                      "body": json.dumps({"width": image.width, "height": image.height}),
+                  }
+              except Exception as e:
+                  return {"statusCode": 500, "body": json.dumps({"error": str(e)})}
+
+  RestApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: 'ImageSizeAPI'
+      Description: 'API to get image size'
+  
+  ApiResource:
+    Type: 'AWS::ApiGateway::Resource'
+    Properties:
+      RestApiId: !Ref RestApi
+      ParentId: !GetAtt RestApi.RootResourceId
+      PathPart: 'image_classification'
+  
+  ApiPostMethod:
+    Type: 'AWS::ApiGateway::Method'
+    DependsOn: ImageSizeLambdaFunction
+    Properties:
+      RestApiId: !Ref RestApi
+      ResourceId: !Ref ApiResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      ApiKeyRequired: true
+      Integration:
+        Type: 'AWS_PROXY'
+        IntegrationHttpMethod: 'POST'
+        Uri: !Sub >-
+          arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ImageSizeLambdaFunction.Arn}/invocations
+  
+  LambdaApiGatewayInvokePermission:
+    Type: 'AWS::Lambda::Permission'
+    Properties:
+      FunctionName: !GetAtt ImageSizeLambdaFunction.Arn
+      Action: 'lambda:InvokeFunction'
+      Principal: 'apigateway.amazonaws.com'
+      SourceArn: !Sub 'arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${RestApi}/*/*/*'
+  
+  ApiDeployment:
+    Type: 'AWS::ApiGateway::Deployment'
+    DependsOn:
+      - ApiPostMethod
+    Properties:
+      RestApiId: !Ref RestApi
+  
+  ApiStage:
+    Type: 'AWS::ApiGateway::Stage'
+    Properties:
+      StageName: 'prod'
+      RestApiId: !Ref RestApi
+      DeploymentId: !Ref ApiDeployment
+
+  UsagePlan:
+    Type: 'AWS::ApiGateway::UsagePlan'
+    Properties:
+      UsagePlanName: 'ImageSizeAPIUsagePlan'
+      ApiStages:
+        - ApiId: !Ref RestApi
+          Stage: !Ref ApiStage
+      Description: 'Usage plan for ImageSizeAPI'
+      Quota:
+        Limit: 5
+        Period: 'MONTH'
+      Throttle:
+        RateLimit: 1 # requests per second
+        BurstLimit: 2 # concurrent requests
+
+Outputs:
+  ImageSizeLambdaArn:
+    Description: ARN of the Image Size Lambda Function
+    Value: !GetAtt ImageSizeLambdaFunction.Arn
+    Export:
+      Name: ImageSizeLambdaArn
+  
+  ApiEndpoint:
+    Description: URL of the Image Size API Gateway
+    Value: !Sub 'https://${RestApi}.execute-api.${AWS::Region}.amazonaws.com/${ApiStage}'
+    Export:
+      Name: ImageSizeApiGatewayUrl
