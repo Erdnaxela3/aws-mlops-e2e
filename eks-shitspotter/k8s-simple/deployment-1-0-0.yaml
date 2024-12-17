@@ -1,0 +1,25 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poop-1-0-0
+  namespace: canary-simple
+spec:
+  replicas: 10
+  selector:
+    matchLabels:
+      app: poop
+      version: 1-0-0
+  template:
+    metadata:
+      labels:
+        app: poop
+        version: 1-0-0
+    spec:
+      containers:
+      - name: poop
+        # image: hashicorp/http-echo
+        # args:
+        #   - "-text=version 1-0-0"
+        image: jinjuliette/aws-mlops-e2e:0
+        ports:
+        - containerPort: 7026
