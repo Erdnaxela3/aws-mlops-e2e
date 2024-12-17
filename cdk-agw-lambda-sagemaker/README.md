@@ -64,6 +64,20 @@ cd tests
 pytest
 ```
 
+Or use locust to test the API Gateway, `tests/locust_stress.py`:
+- Modify the x-api-key in the script with the API Gateway key
+- Download the google.png image:
+
+```bash
+curl -o google.png https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png
+```
+
+```bash
+locust -f locust_stress.py --host=https://api.example.com
+```
+
+Then open your browser at [http://localhost:8089](http://localhost:8089) and start the test.
+
 ## Cleanup
 
 Delete the CDK stack:
