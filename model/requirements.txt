@@ -1,0 +1,4 @@
+fastapi[standard]
+scikit-learn==1.4.1.post1
+Pillow==10.2.0
+tensorflow==2.18.0
